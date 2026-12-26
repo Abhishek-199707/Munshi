@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { systemPrompt } from '../src/core/refinement'
-import { isTone, refineWithTone, tonePrompt, TONES } from '../src/core/tones'
+import { isHinglish, isTone, refineWithTone, tonePrompt, TONES } from '../src/core/tones'
 
 const feelings = TONES.filter((t) => t !== 'original')
 
@@ -26,15 +26,17 @@ test.each(feelings)('%s has its own instructions, and keeps the language only af
     sent = messages
     return 'Hello there!'
   })
-  expect(sent).toEqual([tonePrompt('fix', tone), '<text>\nhelo\n</text>'])
+  expect(sent).toEqual([tonePrompt('fix', tone, 'helo'), '<text>\nhelo\n</text>'])
   expect(result).toBe(' Hello there!\n')
-  expect(tonePrompt('fix', tone)).toMatch(/never translate/)
-  expect(tonePrompt('polish', tone)).toMatch(/express it in English/)
-  expect(tonePrompt('polish', tone)).not.toMatch(/never translate/)
+  expect(tonePrompt('fix', tone, 'helo')).toMatch(/Never translate/)
+  expect(tonePrompt('fix', tone, 'helo')).not.toMatch(/Hinglish/)
+  expect(tonePrompt('fix', tone, 'kal aana')).toMatch(/must be Hinglish/)
+  expect(tonePrompt('polish', tone, 'kal aana')).toMatch(/express it in English/)
+  expect(tonePrompt('polish', tone, 'kal aana')).not.toMatch(/Never translate/)
 })
 
 test('every feeling is different', () => {
-  expect(new Set(feelings.map((tone) => tonePrompt('fix', tone))).size).toBe(feelings.length)
+  expect(new Set(feelings.map((tone) => tonePrompt('fix', tone, 'helo'))).size).toBe(feelings.length)
 })
 
 test('a feeling may change the length as much as Polish, but not answer the text', async () => {
@@ -42,4 +44,14 @@ test('a feeling may change the length as much as Polish, but not answer the text
   const reply = (length: number) => refineWithTone(input, 'fix', 'polite', async () => 'b'.repeat(length))
   await expect(reply(340)).resolves.toHaveLength(340)
   await expect(reply(341)).rejects.toThrow('not an edit')
+})
+
+test.each([
+  ['kal meeting hai, please sab log time pe aa jana', true],
+  ['Sorry yaar, office nahi aa paunga', true],
+  ['i has went to office yesterday and meet the client', false],
+  ['The main point is to meet the team so we are ready', false],
+  ['कल मीटिंग है', false],
+])('%j is Hinglish: %s', (text, expected) => {
+  expect(isHinglish(text)).toBe(expected)
 })
