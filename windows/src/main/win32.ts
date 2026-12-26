@@ -1,0 +1,108 @@
+// The few Windows calls Electron does not offer: key presses, the raw clipboard (clipboard.ts), and a
+// job object that ends the engine together with Munshi. Off Windows (tests) only killWithParent may be called.
+import koffi from 'koffi'
+import { MunshiError } from '../core/error'
+
+const isWindows = process.platform === 'win32'
+
+function load() {
+  const user32 = koffi.load('user32.dll')
+  const kernel32 = koffi.load('kernel32.dll')
+  return {
+    SendInput: user32.func('uint32 __stdcall SendInput(uint32 count, void *inputs, int size)'),
+    GetAsyncKeyState: user32.func('int16 __stdcall GetAsyncKeyState(int key)'),
+    GetForegroundWindow: user32.func('intptr __stdcall GetForegroundWindow()'),
+    SetForegroundWindow: user32.func('int __stdcall SetForegroundWindow(intptr window)'),
+    IsWindow: user32.func('int __stdcall IsWindow(intptr window)'),
+    IsIconic: user32.func('int __stdcall IsIconic(intptr window)'),
+    ShowWindow: user32.func('int __stdcall ShowWindow(intptr window, int command)'),
+    GetClipboardSequenceNumber: user32.func('uint32 __stdcall GetClipboardSequenceNumber()'),
+    RegisterClipboardFormatW: user32.func('uint32 __stdcall RegisterClipboardFormatW(str16 name)'),
+    OpenClipboard: user32.func('int __stdcall OpenClipboard(intptr owner)'),
+    EmptyClipboard: user32.func('int __stdcall EmptyClipboard()'),
+    EnumClipboardFormats: user32.func('uint32 __stdcall EnumClipboardFormats(uint32 previous)'),
+    GetClipboardData: user32.func('intptr __stdcall GetClipboardData(uint32 format)'),
+    SetClipboardData: user32.func('intptr __stdcall SetClipboardData(uint32 format, intptr memory)'),
+    CloseClipboard: user32.func('int __stdcall CloseClipboard()'),
+    GlobalAlloc: kernel32.func('intptr __stdcall GlobalAlloc(uint32 flags, size_t bytes)'),
+    GlobalLock: kernel32.func('void * __stdcall GlobalLock(intptr memory)'),
+    GlobalUnlock: kernel32.func('int __stdcall GlobalUnlock(intptr memory)'),
+    GlobalSize: kernel32.func('size_t __stdcall GlobalSize(intptr memory)'),
+    GlobalFree: kernel32.func('intptr __stdcall GlobalFree(intptr memory)'),
+    copyIn: kernel32.func('RtlMoveMemory', 'void', ['void *', 'const uint8 *', 'size_t']),
+    copyOut: kernel32.func('RtlMoveMemory', 'void', [koffi.out('uint8 *'), 'void *', 'size_t']),
+    CreateJobObjectW: kernel32.func('intptr __stdcall CreateJobObjectW(void *attributes, void *name)'),
+    SetInformationJobObject: kernel32.func(
+      'int __stdcall SetInformationJobObject(intptr job, int kind, void *info, uint32 length)',
+    ),
+    AssignProcessToJobObject: kernel32.func('int __stdcall AssignProcessToJobObject(intptr job, intptr process)'),
+    OpenProcess: kernel32.func('intptr __stdcall OpenProcess(uint32 access, int inherit, uint32 pid)'),
+    CloseHandle: kernel32.func('int __stdcall CloseHandle(intptr handle)'),
+  }
+}
+
+let loaded: ReturnType<typeof load> | undefined
+export const api = (): ReturnType<typeof load> => (loaded ??= load())
+
+// MARK: Keyboard
+
+const VK_CONTROL = 0x11
+const MODIFIERS = [0x10, VK_CONTROL, 0x12, 0x5b, 0x5c] // Shift, Ctrl, Alt, left and right Windows
+const KEYS = { C: { vk: 0x43, scan: 0x2e }, V: { vk: 0x56, scan: 0x2f } }
+
+export const modifiersHeld = (): boolean => MODIFIERS.some((key) => (api().GetAsyncKeyState(key) & 0x8000) !== 0)
+
+/** Presses Ctrl+C or Ctrl+V in whatever window is in front. */
+export function pressCtrl(key: keyof typeof KEYS): void {
+  const SIZE = 40 // sizeof(INPUT) on 64-bit Windows
+  const KEYUP = 0x0002
+  const control = { vk: VK_CONTROL, scan: 0x1d }
+  const events = [
+    { ...control, flags: 0 },
+    { ...KEYS[key], flags: 0 },
+    { ...KEYS[key], flags: KEYUP },
+    { ...control, flags: KEYUP },
+  ]
+  const inputs = Buffer.alloc(SIZE * events.length)
+  events.forEach(({ vk, scan, flags }, i) => {
+    inputs.writeUInt32LE(1, i * SIZE) // INPUT_KEYBOARD
+    inputs.writeUInt16LE(vk, i * SIZE + 8)
+    inputs.writeUInt16LE(scan, i * SIZE + 10)
+    inputs.writeUInt32LE(flags, i * SIZE + 12)
+  })
+  if (api().SendInput(events.length, inputs, SIZE) !== events.length) {
+    throw new MunshiError('Windows did not let Munshi use the keyboard in this app.')
+  }
+}
+
+// MARK: Windows
+
+export const foregroundWindow = (): number => Number(api().GetForegroundWindow())
+
+/** Asks Windows to bring a window to the front. It can refuse, so check `foregroundWindow` afterwards. */
+export function bringToFront(window: number): void {
+  const w = api()
+  if (!w.IsWindow(window)) return
+  if (w.IsIconic(window)) w.ShowWindow(window, 9) // SW_RESTORE
+  w.SetForegroundWindow(window)
+}
+
+// MARK: Engine process
+
+let job = 0
+
+/** Windows ends the process when Munshi ends, even after a crash, so no engine is left holding memory. */
+export function killWithParent(pid: number): void {
+  if (!isWindows) return
+  const w = api()
+  if (!job) {
+    job = Number(w.CreateJobObjectW(null, null))
+    const info = Buffer.alloc(144) // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    info.writeUInt32LE(0x2000, 16) // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    w.SetInformationJobObject(job, 9, info, info.length)
+  }
+  const child = w.OpenProcess(0x0101, 0, pid) // PROCESS_SET_QUOTA | PROCESS_TERMINATE
+  if (!child) return
+  w.AssignProcessToJobObject(job, child)
+  w.CloseHandle(child)
+}
