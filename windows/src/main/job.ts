@@ -4,6 +4,7 @@ import { messageOf } from '../core/error'
 import type { Mode } from '../core/refinement'
 import type { Tone } from '../core/tones'
 import { engineState, refine } from './engine'
+import { log } from './log'
 import { copySelection, type Inserted, type Selection } from './selection'
 import { askBeforeInserting } from './store'
 import { closePill, showPill } from './windows'
@@ -14,8 +15,8 @@ const KEYS = {
 }
 
 const NOTES: Record<Exclude<Inserted, 'inserted'>, string> = {
-  'window-gone': 'You moved to another window. Press Ctrl+V to paste the result.',
-  'selection-changed': 'Your text is no longer selected. Press Ctrl+V to paste the result.',
+  'window-closed': 'The window with your text was closed. Press Ctrl+V to paste the result somewhere else.',
+  'not-in-front': 'You moved to another window. Go back to your text and press Ctrl+V to paste the result.',
 }
 
 interface Run {
@@ -61,11 +62,13 @@ export async function startJob(mode: Mode): Promise<void> {
   // Before anything else, so that the key press is answered at once.
   changed()
   try {
+    log(`${mode}: started`)
     current.selection = await copySelection()
     if (job !== current) return
     const result = await refine(current.selection.text, mode, 'original', run.abort.signal)
     if (job !== current) return
     current.results.set('original', result)
+    log(`${mode}: result ready`)
     current.run = undefined
     if (!current.ask) return await insertJob()
     for (const [name, { accelerator }] of Object.entries(KEYS)) {
@@ -116,6 +119,7 @@ export async function insertJob(): Promise<void> {
   listener.changed()
   try {
     const inserted = await current.selection.insert(text, current.ask)
+    log(`insert: ${inserted}`)
     job = undefined
     if (inserted === 'inserted') showPill({ kind: 'done', mode: current.mode })
     else showPill({ kind: 'note', message: NOTES[inserted] })
@@ -157,6 +161,8 @@ function changed(): void {
 
 function fail(e: unknown): void {
   const message = messageOf(e)
+  // Not the reason: it can come from the model.
+  log(job?.inserting ? 'insert: failed' : job?.selection ? 'model: failed' : 'copy: failed')
   job = undefined
   showPill({ kind: 'error', message })
   listener.finished(message)

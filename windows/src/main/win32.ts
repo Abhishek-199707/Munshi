@@ -14,6 +14,10 @@ function load() {
     GetForegroundWindow: user32.func('intptr __stdcall GetForegroundWindow()'),
     SetForegroundWindow: user32.func('int __stdcall SetForegroundWindow(intptr window)'),
     IsWindow: user32.func('int __stdcall IsWindow(intptr window)'),
+    IsHungAppWindow: user32.func('int __stdcall IsHungAppWindow(intptr window)'),
+    GetWindowThreadProcessId: user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr window, void *process)'),
+    AttachThreadInput: user32.func('int __stdcall AttachThreadInput(uint32 thread, uint32 to, int attach)'),
+    GetCurrentThreadId: kernel32.func('uint32 __stdcall GetCurrentThreadId()'),
     IsIconic: user32.func('int __stdcall IsIconic(intptr window)'),
     ShowWindow: user32.func('int __stdcall ShowWindow(intptr window, int command)'),
     GetClipboardSequenceNumber: user32.func('uint32 __stdcall GetClipboardSequenceNumber()'),
@@ -79,12 +83,21 @@ export function pressCtrl(key: keyof typeof KEYS): void {
 
 export const foregroundWindow = (): number => Number(api().GetForegroundWindow())
 
+export const windowExists = (window: number): boolean => api().IsWindow(window) !== 0
+
 /** Asks Windows to bring a window to the front. It can refuse, so check `foregroundWindow` afterwards. */
 export function bringToFront(window: number): void {
   const w = api()
-  if (!w.IsWindow(window)) return
   if (w.IsIconic(window)) w.ShowWindow(window, 9) // SW_RESTORE
+  if (w.SetForegroundWindow(window) && foregroundWindow() === window) return
+  // Windows only lets the program that the user is working in do this, so join its input for a moment.
+  const front = foregroundWindow()
+  if (!front || w.IsHungAppWindow(front)) return
+  const thread = w.GetCurrentThreadId()
+  const other = w.GetWindowThreadProcessId(front, null)
+  if (!other || other === thread || !w.AttachThreadInput(thread, other, 1)) return
   w.SetForegroundWindow(window)
+  w.AttachThreadInput(thread, other, 0)
 }
 
 // MARK: Engine process

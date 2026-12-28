@@ -46,7 +46,7 @@ cd "$env:LOCALAPPDATA\Programs\munshi-windows"
 | `scripts/` | Engine download, command-line launcher, black-box checks |
 
 Models and settings are in `%LOCALAPPDATA%\Munshi`. Uninstalling the app leaves them there; delete
-the folder to free the space.
+the folder to free the space. `munshi.log` there records events such as errors and restarts, never your text.
 
 ## Known limitations
 
@@ -54,8 +54,10 @@ the folder to free the space.
   laptop, and so can each new feeling. The model loads when Munshi starts.
 - The installer is not signed, so Windows SmartScreen warns about it (More info, then Run anyway).
 - Windows does not let Munshi type into apps that run as administrator.
-- Munshi presses Ctrl+C to read your selection, and again before it inserts from the panel. In a terminal,
-  Ctrl+C with nothing selected stops the running command.
+- Munshi presses Ctrl+C to read your selection. In a terminal, Ctrl+C with nothing selected stops the
+  running command.
+- **Insert** pastes into the window your text came from. If you clicked elsewhere in that window meanwhile,
+  the text goes there. Ctrl+Z undoes it.
 - The text you select passes through the clipboard. Munshi keeps its own result out of the Windows
   clipboard history, but the app you copy from may not do the same for the original.
 - No right-click menu entry and no Google sign-in yet.

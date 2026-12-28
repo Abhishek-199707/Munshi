@@ -26,6 +26,7 @@ vi.mock('../src/main/engine', () => ({
     new Promise((resolve, reject) => fake.replies.push({ tone, signal, resolve, reject })),
 }))
 vi.mock('../src/main/selection', () => ({ copySelection: fake.copy }))
+vi.mock('../src/main/log', () => ({ log: () => {} }))
 vi.mock('../src/main/store', () => ({ askBeforeInserting: () => fake.ask }))
 vi.mock('../src/main/windows', () => ({
   showPill: (state: unknown) => (fake.card = state),
@@ -150,7 +151,7 @@ test('the shortcut starts again during a preview, but not during the first resul
 
 test('says so when the text had to go to the clipboard', async () => {
   await preview()
-  fake.insert.mockResolvedValue('selection-changed')
+  fake.insert.mockResolvedValue('window-closed')
   await insertJob()
   expect(card()).toMatchObject({ kind: 'note', message: expect.stringContaining('Ctrl+V') })
 })

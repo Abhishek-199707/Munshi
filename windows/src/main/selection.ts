@@ -3,18 +3,18 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { MunshiError } from '../core/error'
 import { clipboardSequence, readAll, readText, writeAll, writeText } from './clipboard'
-import { bringToFront, foregroundWindow, modifiersHeld, pressCtrl } from './win32'
+import { bringToFront, foregroundWindow, modifiersHeld, pressCtrl, windowExists } from './win32'
 
 /** When the text could not be inserted, it is on the clipboard instead, and this says why. */
-export type Inserted = 'inserted' | 'window-gone' | 'selection-changed'
+export type Inserted = 'inserted' | 'window-closed' | 'not-in-front'
 
 export interface Selection {
   text: string
   /**
-   * Pastes over the selection, in its own window only.
-   * `check` makes sure first that the same text is still selected, for when time has passed.
+   * Pastes over the selection, in its own window and never in another one.
+   * `goBack` brings that window to the front first when the user has moved to another.
    */
-  insert(text: string, check: boolean): Promise<Inserted>
+  insert(text: string, goBack: boolean): Promise<Inserted>
 }
 
 // One at a time: a second one would take the first one's text for what the user had on the clipboard.
@@ -38,31 +38,23 @@ export const copySelection = (): Promise<Selection> =>
     const crlf = copied.includes('\r\n')
     return {
       text: copied.replace(/\r\n/g, '\n'),
-      insert: (text, check) =>
-        inTurn(() => insert(window, crlf ? text.replace(/\r?\n/g, '\r\n') : text, check ? copied : undefined)),
+      insert: (text, goBack) => inTurn(() => insert(window, crlf ? text.replace(/\r?\n/g, '\r\n') : text, goBack)),
     }
   })
 
-async function insert(window: number, text: string, expected?: string): Promise<Inserted> {
+async function insert(window: number, text: string, goBack: boolean): Promise<Inserted> {
   const inFront = (): boolean => foregroundWindow() === window
   await modifiersReleased()
-  if (!inFront()) {
-    // Only for the user who asked to insert it now; without a preview, leave them where they went.
-    if (expected !== undefined) bringToFront(window)
-    if (expected === undefined || !(await until(inFront, 1000))) {
-      await writeText(text)
-      return 'window-gone'
-    }
+  if (!inFront() && goBack && windowExists(window)) {
+    bringToFront(window)
+    // The app then puts the cursor back in the text, which takes it a moment.
+    if (await until(inFront, 2000)) await sleep(150)
   }
 
   const previous = await readAll()
-  // Another tab of the same window, or another place in the text, must not be overwritten.
-  if (expected !== undefined && (await copy()) !== expected) {
-    await writeText(text)
-    return 'selection-changed'
-  }
   await writeText(text)
-  if (!inFront()) return 'window-gone'
+  // Checked last, right before the key press.
+  if (!inFront()) return windowExists(window) ? 'not-in-front' : 'window-closed'
   pressCtrl('V')
   // The app reads the clipboard a moment after the key press.
   await sleep(500)

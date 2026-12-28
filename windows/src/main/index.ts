@@ -1,6 +1,17 @@
 // Munshi for Windows: tray icon, global shortcuts, and the window for models and settings.
 import { join } from 'node:path'
-import { app, globalShortcut, ipcMain, Menu, type MenuItemConstructorOptions, nativeImage, net, Tray } from 'electron'
+import {
+  app,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeImage,
+  net,
+  powerMonitor,
+  screen,
+  Tray,
+} from 'electron'
 import trayBusy from '../../assets/tray-busy.ico?asset'
 import trayOff from '../../assets/tray-off.ico?asset'
 import trayReady from '../../assets/tray-ready.ico?asset'
@@ -11,6 +22,7 @@ import type { AppState, Availability } from '../shared'
 import { download } from './downloader'
 import { engineState, onEngineChange, stopEngine, warmUp } from './engine'
 import { chooseTone, discardJob, hasJob, insertJob, isWorking, listenToJob, showJob, startJob } from './job'
+import { log, logError } from './log'
 import {
   askBeforeInserting,
   findModel,
@@ -21,7 +33,7 @@ import {
   setAskBeforeInserting,
   setPick,
 } from './store'
-import { closeMainWindow, createPill, sendState, setPreviewHeight, showMainWindow, showPill } from './windows'
+import { closeMainWindow, createPill, sendState, setPreviewHeight, showMainWindow, showPill, stopCard } from './windows'
 
 const HIDDEN = '--hidden'
 const SHORTCUTS: { mode: Mode; title: string; accelerator: string; keys: string }[] = [
@@ -45,11 +57,15 @@ let downloadError: string | undefined
 // Everything Munshi stores stays in one folder.
 app.setPath('userData', join(homeDir(), 'app'))
 app.setAppUserModelId('app.munshi.windows')
+// Written down instead of shown in Electron's error box. Munshi goes on.
+process.on('uncaughtException', (e) => logError('error', e))
+process.on('unhandledRejection', (e) => logError('error', e))
 
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', showMainWindow)
   // Closing the window leaves Munshi in the tray.
   app.on('window-all-closed', () => {})
+  app.on('before-quit', stopCard)
   app.on('will-quit', quitCleanly)
   void app.whenReady().then(start)
 } else {
@@ -63,6 +79,7 @@ function start(): void {
   for (const { accelerator, mode } of SHORTCUTS) globalShortcut.register(accelerator, () => runOnSelection(mode))
   createPill()
   listenToWindow()
+  logEvents()
   listenToJob({
     changed: refresh,
     finished: (error) => {
@@ -79,10 +96,22 @@ function start(): void {
   if (!process.argv.includes(HIDDEN)) showMainWindow()
 }
 
+function logEvents(): void {
+  const taken = SHORTCUTS.filter(({ accelerator }) => !globalShortcut.isRegistered(accelerator))
+  log(`started: ${app.getVersion()}${taken.map(({ keys }) => `, ${keys} is taken`).join('')}`)
+  // What may lie behind a lost card.
+  powerMonitor.on('suspend', () => log('PC: sleeps'))
+  powerMonitor.on('resume', () => log('PC: wakes'))
+  screen.on('display-added', () => log('screen: added'))
+  screen.on('display-removed', () => log('screen: removed'))
+  app.on('child-process-gone', (_e, { type, reason }) => log(`process ended: ${type} (${reason})`))
+}
+
 let quitting = false
 function quitCleanly(event: Electron.Event): void {
   if (quitting) return
   quitting = true
+  log('quit')
   event.preventDefault()
   discardJob()
   globalShortcut.unregisterAll()

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { MunshiApi } from '../shared'
+import type { MunshiApi, PillState } from '../shared'
 
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, value: T): void => listener(value)
@@ -10,7 +10,14 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 const api: MunshiApi = {
   getState: () => ipcRenderer.invoke('get-state'),
   onState: (listener) => listen('state', listener),
-  onPill: (listener) => listen('pill', listener),
+  onPill: (listener) => {
+    const stop = listen<PillState>('pill', (state) => {
+      listener(state)
+      ipcRenderer.send('pill-shown')
+    })
+    ipcRenderer.send('pill-ready')
+    return stop
+  },
   download: (id) => ipcRenderer.send('download', id),
   cancelDownload: () => ipcRenderer.send('cancel-download'),
   useModel: (id) => ipcRenderer.send('use-model', id),
