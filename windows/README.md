@@ -6,7 +6,8 @@ on this PC writes the new text, and you decide whether to insert it. Your text n
 Status: preview (0.2).
 
 - **Fix** corrects spelling and grammar and keeps your own words. **Polish** rewrites as clear English.
-- The new text appears in a panel at the bottom of the screen. Choose **Insert** (Ctrl+Alt+Enter) or
+- The new text appears in a panel on the right of the screen, away from your text. Drag it by its title to
+  move it. Choose **Insert** (Ctrl+Alt+Enter) or
   **Don't insert** (Ctrl+Alt+X).
 - In the panel you can also choose a feeling: Original, Friendly, Polite, Professional, Confident,
   Apologetic or Excited.

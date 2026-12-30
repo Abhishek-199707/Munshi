@@ -1,13 +1,17 @@
-// The Munshi window, and the card at the bottom of the screen that shows what a shortcut is doing
+// The Munshi window, and the card at the right of the screen that shows what a shortcut is doing
 // and lets the user read the new text before it is inserted.
 import { join } from 'node:path'
 import { BrowserWindow, Notification, type Rectangle, screen, shell } from 'electron'
+import { choosePlace, keepInside, left, MARGIN, type Place, textRect } from '../core/place'
 import type { AppState, PillState } from '../shared'
 import { log, logError } from './log'
+import { frontWindowAndCaret } from './win32'
 
-const PILL = { width: 480, height: 116 }
-const PREVIEW = { width: 600, height: 280 }
-const MARGIN = 16
+const WIDTH = 376
+/** Until the page says how high it is. */
+const FIRST_HEIGHT = 130
+/** With three lines of text and everything else, the preview is about this high. */
+const PREVIEW_HEIGHT = 400
 const ANSWER_MS = 4000
 const SHOW_FOR_MS = { ready: 4000, done: 2000, note: 6000, error: 6000 }
 
@@ -20,8 +24,13 @@ let answer: NodeJS.Timeout | undefined
 let replaced = false
 let losses: number[] = []
 let quitting = false
-let area: Rectangle
-let size = PILL
+let area: Rectangle | undefined
+let place: Place = { side: 'right', edge: 'bottom', maxHeight: PREVIEW_HEIGHT }
+let height = FIRST_HEIGHT
+/** Where the user dragged the card to. */
+let dragged: { x: number; y: number } | undefined
+/** From the corner of the card to the mouse. */
+let grip: { x: number; y: number } | undefined
 
 const webPreferences = { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true }
 
@@ -72,7 +81,8 @@ export const sendState = (state: AppState): void => main?.webContents.send('stat
  */
 export function createPill(): void {
   const window = new BrowserWindow({
-    ...PILL,
+    width: WIDTH,
+    height: FIRST_HEIGHT,
     show: false,
     frame: false,
     transparent: true,
@@ -90,8 +100,28 @@ export function createPill(): void {
   window.on('closed', () => losePill(window, 'window closed'))
   window.webContents.on('render-process-gone', (_e, { reason }) => losePill(window, `page ended (${reason})`))
   window.webContents.ipc.on('pill-ready', () => {
-    if (card) window.webContents.send('pill', card)
+    if (card) sendCard(window, card)
   })
+  window.webContents.ipc.on('card-height', (_e, wanted: unknown) => {
+    if (typeof wanted !== 'number' || !Number.isFinite(wanted) || !window.isVisible()) return
+    height = Math.round(Math.max(60, Math.min(wanted, place.maxHeight)))
+    setBounds()
+  })
+  // The page only says when; where the mouse is comes from Windows. A window that is dragged by its
+  // title bar would take the focus.
+  window.webContents.ipc.on('start-dragging', () => {
+    const mouse = screen.getCursorScreenPoint()
+    const { x, y } = window.getBounds()
+    grip = { x: mouse.x - x, y: mouse.y - y }
+  })
+  window.webContents.ipc.on('drag', () => {
+    if (!grip) return
+    const mouse = screen.getCursorScreenPoint()
+    area = screen.getDisplayNearestPoint(mouse).workArea
+    dragged = { x: mouse.x - grip.x, y: mouse.y - grip.y }
+    setBounds()
+  })
+  window.webContents.ipc.on('stop-dragging', () => (grip = undefined))
   window.webContents.ipc.on('pill-shown', () => {
     clearTimeout(answer)
     replaced = false
@@ -120,6 +150,30 @@ function losePill(window: BrowserWindow, why: string): void {
   }, 100)
 }
 
+const sendCard = (window: BrowserWindow, state: PillState): void =>
+  window.webContents.send('pill', { state, maxHeight: place.maxHeight })
+
+/** Chooses the place for the text that is selected now. The card stays there until the next text. */
+export function placeCard(): void {
+  dragged = undefined
+  grip = undefined
+  const mouse = screen.getCursorScreenPoint()
+  try {
+    const front = frontWindowAndCaret()
+    if (front) {
+      const window = screen.screenToDipRect(null, front.window)
+      const text = textRect(window, front.caret && screen.screenToDipRect(null, front.caret), mouse)
+      area = screen.getDisplayMatching(text ?? window).workArea
+      place = choosePlace(area, text, WIDTH, PREVIEW_HEIGHT)
+      return
+    }
+  } catch (e) {
+    logError('place', e)
+  }
+  area = screen.getDisplayNearestPoint(mouse).workArea
+  place = choosePlace(area, undefined, WIDTH, PREVIEW_HEIGHT)
+}
+
 export function showPill(state: PillState): void {
   card = state
   present()
@@ -133,16 +187,12 @@ function present(): void {
     if (!pill || !card) return
     const state = card
     const buttons = state.kind === 'working' || state.kind === 'preview'
-    pill.webContents.send('pill', state)
+    sendCard(pill, state)
     // Clicks go through to the app below, except while the card has buttons.
     pill.setIgnoreMouseEvents(!buttons)
 
-    // The page then asks for the height that the text needs.
-    if (state.kind !== 'preview') size = PILL
-    else if (size.width !== PREVIEW.width) size = PREVIEW
-    // Always in the same place, so the user knows where to look, and on the same screen while it is open.
-    if (!pill.isVisible()) area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-    placePill()
+    if (!area) placeCard()
+    setBounds()
     if (!pill.isVisible()) pill.showInactive()
     pill.moveTop()
     if (state.kind !== 'working' && state.kind !== 'preview') hidePill = setTimeout(closePill, SHOW_FOR_MS[state.kind])
@@ -171,27 +221,20 @@ function sayCardFailed(): void {
   new Notification({ title: 'Munshi', body }).show()
 }
 
-export function setPreviewHeight(height: number): void {
-  if (!pill?.isVisible() || size.width !== PREVIEW.width) return
-  size = { ...size, height: Math.round(Math.max(PILL.height, Math.min(height, area.height - 2 * MARGIN))) }
-  placePill()
-}
-
-/** Bottom centre, above the taskbar. */
-function placePill(): void {
-  const next = {
-    ...size,
-    x: Math.round(area.x + (area.width - size.width) / 2),
-    y: area.y + area.height - size.height - MARGIN,
-  }
-  const now = pill?.getBounds()
-  if (now?.x !== next.x || now.y !== next.y || now.width !== next.width || now.height !== next.height) pill?.setBounds(next)
+function setBounds(): void {
+  if (!pill || !area) return
+  const y = place.edge === 'top' ? area.y + MARGIN : area.y + area.height - height - MARGIN
+  const next = keepInside(area, { x: left(area, place.side, WIDTH), y, ...dragged, width: WIDTH, height })
+  const now = pill.getBounds()
+  if (now.x !== next.x || now.y !== next.y || now.width !== next.width || now.height !== next.height) pill.setBounds(next)
 }
 
 export function closePill(): void {
   card = undefined
+  height = FIRST_HEIGHT
   clearTimeout(hidePill)
   clearTimeout(answer)
+  grip = undefined
   pill?.setIgnoreMouseEvents(true)
   pill?.hide()
 }

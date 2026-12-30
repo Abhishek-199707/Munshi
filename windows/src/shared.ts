@@ -53,7 +53,8 @@ export type PillState =
 export interface MunshiApi {
   getState(): Promise<AppState>
   onState(listener: (state: AppState) => void): () => void
-  onPill(listener: (state: PillState) => void): () => void
+  /** `maxHeight` is the room that the card has. */
+  onPill(listener: (card: { state: PillState; maxHeight: number }) => void): () => void
   download(id: string): void
   cancelDownload(): void
   useModel(id: string): void
@@ -63,6 +64,10 @@ export interface MunshiApi {
   insert(): void
   /** Also cancels the first result while it is being made. */
   discard(): void
-  setPreviewHeight(height: number): void
+  setCardHeight(height: number): void
+  /** Moves the card along with the mouse, until `stopDragging`. */
+  startDragging(): void
+  drag(): void
+  stopDragging(): void
   closeWindow(): void
 }

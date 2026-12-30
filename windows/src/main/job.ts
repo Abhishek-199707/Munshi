@@ -7,7 +7,7 @@ import { engineState, refine } from './engine'
 import { log } from './log'
 import { copySelection, type Inserted, type Selection } from './selection'
 import { askBeforeInserting } from './store'
-import { closePill, showPill } from './windows'
+import { closePill, placeCard, showPill } from './windows'
 
 const KEYS = {
   insert: { accelerator: 'Control+Alt+Enter', keys: 'Ctrl+Alt+Enter' },
@@ -59,6 +59,7 @@ export async function startJob(mode: Mode): Promise<void> {
   const run = newRun('original')
   const current: Job = { mode, ask: askBeforeInserting(), tone: 'original', results: new Map(), run, inserting: false }
   job = current
+  placeCard()
   // Before anything else, so that the key press is answered at once.
   changed()
   try {

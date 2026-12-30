@@ -30,6 +30,7 @@ vi.mock('../src/main/log', () => ({ log: () => {} }))
 vi.mock('../src/main/store', () => ({ askBeforeInserting: () => fake.ask }))
 vi.mock('../src/main/windows', () => ({
   showPill: (state: unknown) => (fake.card = state),
+  placeCard: () => {},
   closePill: () => (fake.card = undefined),
 }))
 

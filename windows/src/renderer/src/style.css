@@ -14,6 +14,8 @@
 }
 
 body {
+  /* What scrolls does so inside the page. A scroll bar here would rewrap the card while its window grows. */
+  overflow: hidden;
   user-select: none;
   cursor: default;
 }

@@ -2,6 +2,7 @@
 // job object that ends the engine together with Munshi. Off Windows (tests) only killWithParent may be called.
 import koffi from 'koffi'
 import { MunshiError } from '../core/error'
+import type { Rect } from '../core/place'
 
 const isWindows = process.platform === 'win32'
 
@@ -13,6 +14,9 @@ function load() {
     GetAsyncKeyState: user32.func('int16 __stdcall GetAsyncKeyState(int key)'),
     GetForegroundWindow: user32.func('intptr __stdcall GetForegroundWindow()'),
     SetForegroundWindow: user32.func('int __stdcall SetForegroundWindow(intptr window)'),
+    GetGUIThreadInfo: user32.func('int __stdcall GetGUIThreadInfo(uint32 thread, _Inout_ uint8 *info)'),
+    GetWindowRect: user32.func('int __stdcall GetWindowRect(intptr window, _Out_ uint8 *rect)'),
+    ClientToScreen: user32.func('int __stdcall ClientToScreen(intptr window, _Inout_ uint8 *point)'),
     IsWindow: user32.func('int __stdcall IsWindow(intptr window)'),
     IsHungAppWindow: user32.func('int __stdcall IsHungAppWindow(intptr window)'),
     GetWindowThreadProcessId: user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr window, void *process)'),
@@ -82,6 +86,31 @@ export function pressCtrl(key: keyof typeof KEYS): void {
 // MARK: Windows
 
 export const foregroundWindow = (): number => Number(api().GetForegroundWindow())
+
+/** The window in front and, when its app tells Windows, the text cursor in it. In physical pixels. */
+export function frontWindowAndCaret(): { window: Rect; caret?: Rect } | undefined {
+  const w = api()
+  const rect = Buffer.alloc(16)
+  const readRect = (b: Buffer, at: number): Rect => {
+    const [x, y, right, bottom] = [0, 4, 8, 12].map((offset) => b.readInt32LE(at + offset))
+    return { x, y, width: right - x, height: bottom - y }
+  }
+  const front = foregroundWindow()
+  if (!front || !w.GetWindowRect(front, rect)) return undefined
+  const window = readRect(rect, 0)
+
+  const info = Buffer.alloc(72) // GUITHREADINFO
+  info.writeUInt32LE(info.length, 0)
+  const owner = w.GetWindowThreadProcessId(front, null)
+  const holder = w.GetGUIThreadInfo(owner, info) ? Number(info.readBigInt64LE(48)) : 0
+  if (!holder) return { window }
+  const caret = readRect(info, 56)
+  const point = Buffer.alloc(8)
+  point.writeInt32LE(caret.x, 0)
+  point.writeInt32LE(caret.y, 4)
+  if (!caret.height || !w.ClientToScreen(holder, point)) return { window }
+  return { window, caret: { ...caret, x: point.readInt32LE(0), y: point.readInt32LE(4) } }
+}
 
 export const windowExists = (window: number): boolean => api().IsWindow(window) !== 0
 

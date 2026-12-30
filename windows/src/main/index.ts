@@ -33,7 +33,7 @@ import {
   setAskBeforeInserting,
   setPick,
 } from './store'
-import { closeMainWindow, createPill, sendState, setPreviewHeight, showMainWindow, showPill, stopCard } from './windows'
+import { closeMainWindow, createPill, sendState, showMainWindow, showPill, stopCard } from './windows'
 
 const HIDDEN = '--hidden'
 const SHORTCUTS: { mode: Mode; title: string; accelerator: string; keys: string }[] = [
@@ -213,9 +213,6 @@ function listenToWindow(): void {
   })
   ipcMain.on('insert', () => void insertJob())
   ipcMain.on('discard', discardJob)
-  ipcMain.on('preview-height', (_e, height: unknown) => {
-    if (Number.isFinite(height)) setPreviewHeight(height as number)
-  })
   ipcMain.on('close-window', closeMainWindow)
 }
 
