@@ -4,7 +4,7 @@ Select text in any app, open the menu for selected text, and choose **Munshi: Fi
 model that runs on the phone writes the new text, and you decide whether to insert it. Your text never leaves
 the phone.
 
-Status: first version (0.1), **not yet tried on a phone**.
+Status: first version (0.1), in testing on a first phone.
 
 - **Fix** corrects spelling and grammar and keeps your own words. **Polish** rewrites as clear English.
 - The new text appears in a panel first: **Insert**, **Copy** or **Don't insert**.
@@ -50,7 +50,6 @@ To also run the tests with a real model, set `MUNSHI_TEST_ENGINE` to a `llama-se
 - The engine runs on the processor only. It stops two minutes after the last text to free memory, and then has to
   load the model again.
 - Some apps with their own text menu do not show the Munshi entries.
-- An interrupted download starts again from the beginning.
 - No feelings, keyboard or sign-in yet.
 
 The bundled runtime is llama.cpp (MIT, `app/src/main/assets/LICENSE-llama.cpp`). Models are downloaded from Hugging

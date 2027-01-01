@@ -106,8 +106,18 @@ class DownloaderTest {
     private val folder: File = Files.createTempDirectory("munshi").toFile()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/model") { it.sendResponseHeaders(200, content.size.toLong()); it.responseBody.use { b -> b.write(content) } }
+        // Sends at most 100,000 bytes, then drops the connection, and can continue.
+        createContext("/shaky") {
+            val from = it.requestHeaders.getFirst("Range")?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+            starts += from
+            if (from > 0) it.responseHeaders.add("Content-Range", "bytes $from-${content.size - 1}/${content.size}")
+            it.sendResponseHeaders(if (from > 0) 206 else 200, (content.size - from).toLong())
+            runCatching { it.responseBody.write(content, from, minOf(100_000, content.size - from)); it.responseBody.flush() }
+            it.close()
+        }
         start()
     }
+    private val starts = mutableListOf<Int>()
     private fun model(path: String = "model", sha256: String = sha, size: Long = content.size.toLong()) =
         CatalogModel("m", "M", "m.gguf", "http://127.0.0.1:${server.address.port}/$path", sha256, size, 1, 1)
 
@@ -121,8 +131,35 @@ class DownloaderTest {
         assertEquals(1, folder.list()!!.size)
     }
 
+    @Test fun `continues where it stopped when the connection is lost`() {
+        Downloader.download(model("shaky"), folder, retryWaitMs = 1)
+        assertContentEquals(content, File(folder, "m.gguf").readBytes())
+        assertEquals(0, starts.first())
+        assertTrue(starts.size > 2 && starts.drop(1).all { it > 0 }, "$starts")
+    }
+
+    @Test fun `continues what an earlier run left, and checks all of it`() {
+        val part = File(folder, "m.gguf.part")
+        part.writeBytes(content.copyOf(250_000))
+        Downloader.download(model("shaky"), folder, retryWaitMs = 1)
+        assertEquals(250_000, starts.first())
+        assertContentEquals(content, File(folder, "m.gguf").readBytes())
+        File(folder, "m.gguf").delete()
+        part.writeBytes(ByteArray(250_000))
+        assertFailsWith<MunshiException> { Downloader.download(model("shaky"), folder, retryWaitMs = 1) }
+        assertEquals(0, folder.list()!!.size)
+    }
+
+    @Test fun `keeps what it has when the connection does not come back`() {
+        val part = File(folder, "m.gguf.part").apply { writeBytes(content.copyOf(1000)) }
+        val gone = model()
+        server.stop(0)
+        assertFailsWith<MunshiException> { Downloader.download(gone, folder, retryWaitMs = 1) }
+        assertEquals(1000, part.length())
+    }
+
     @Test fun `keeps nothing when anything is wrong`() {
-        for (bad in listOf(model(sha256 = "0".repeat(64)), model(size = 5), model(size = 300_001), model(path = "missing"))) {
+        for (bad in listOf(model(sha256 = "0".repeat(64)), model(size = 5), model(size = 299_999), model(path = "missing"))) {
             assertFailsWith<MunshiException> { Downloader.download(bad, folder) }
             assertEquals(0, folder.list()!!.size)
         }

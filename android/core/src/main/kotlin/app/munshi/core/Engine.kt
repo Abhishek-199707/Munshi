@@ -13,8 +13,17 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** `libraries` is where the program and everything it loads are. */
-class Engine(private val program: File, private val libraries: File) {
+/**
+ * `libraries` is where the program and everything it loads are. With a thread on every core of a phone
+ * the engine stalls whenever Android needs one of them, so by default it uses half.
+ */
+class Engine(
+    private val program: File,
+    private val libraries: File,
+    private val threads: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2),
+    /** Gets how long things took, never the text. */
+    private val log: (String) -> Unit = {},
+) {
     private class Running(val process: Process, val model: File, val port: Int, val key: String)
 
     /** One job. `cancel` can be called from any thread, also before the engine has started. */
@@ -38,7 +47,15 @@ class Engine(private val program: File, private val libraries: File) {
     /** One at a time. */
     @Synchronized
     fun refine(text: String, mode: Mode, model: File, call: Call = Call()): String =
-        Refinement.refine(text, mode) { system, user -> chat(start(model, call), system, user, call) }
+        Refinement.refine(text, mode) { system, user ->
+            val begin = System.nanoTime()
+            val engine = start(model, call)
+            val ready = System.nanoTime()
+            chat(engine, system, user, call).also {
+                val end = System.nanoTime()
+                log("$mode: engine ready in ${(ready - begin) / 1_000_000} ms, answered in ${(end - ready) / 1_000_000} ms")
+            }
+        }
 
     @Synchronized
     fun stop() {
@@ -57,7 +74,9 @@ class Engine(private val program: File, private val libraries: File) {
         val key = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val builder = ProcessBuilder(
             program.path, "-m", model.path, "--host", "127.0.0.1", "--port", "$port",
-            "--reasoning", "off", "-c", "4096", "-np", "1",
+            "--reasoning", "off", "-c", "4096", "-np", "1", "-t", "$threads",
+            // Without a second, rearranged copy of the model: as fast on a phone, and it saves about 700 MB.
+            "--no-repack",
         )
         builder.directory(libraries).redirectErrorStream(true)
         builder.environment()["LD_LIBRARY_PATH"] = libraries.path

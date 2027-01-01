@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import app.munshi.core.Catalog
 import app.munshi.core.CatalogModel
 import app.munshi.core.Engine
@@ -43,7 +44,7 @@ class MunshiApp : Application() {
 
     val engine: Engine by lazy {
         val libraries = File(applicationInfo.nativeLibraryDir)
-        Engine(File(libraries, "libllama-server.so"), libraries)
+        Engine(File(libraries, "libllama-server.so"), libraries, log = { Log.i("Munshi", it) })
     }
 
     // A loaded model takes gigabytes, so it only stays for a while in case another text follows.
