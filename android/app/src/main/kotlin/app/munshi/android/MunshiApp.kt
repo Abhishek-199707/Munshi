@@ -44,7 +44,7 @@ class MunshiApp : Application() {
 
     val engine: Engine by lazy {
         val libraries = File(applicationInfo.nativeLibraryDir)
-        Engine(File(libraries, "libllama-server.so"), libraries, log = { Log.i("Munshi", it) })
+        Engine(File(libraries, "libllama-server.so"), libraries, File(cacheDir, "prepared"), log = { Log.i("Munshi", it) })
     }
 
     // A loaded model takes gigabytes, so it only stays for a while in case another text follows.

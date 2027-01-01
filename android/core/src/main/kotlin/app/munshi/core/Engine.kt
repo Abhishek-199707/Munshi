@@ -8,6 +8,7 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.URI
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
@@ -16,15 +17,22 @@ import org.json.JSONObject
 /**
  * `libraries` is where the program and everything it loads are. With a thread on every core of a phone
  * the engine stalls whenever Android needs one of them, so by default it uses half.
+ *
+ * Reading the instructions takes the engine longer than a short text does. So it does that once per
+ * mode, and keeps the result in `prepared`. The user's text is never in there.
  */
 class Engine(
     private val program: File,
     private val libraries: File,
+    private val prepared: File,
     private val threads: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2),
     /** Gets how long things took, never the text. */
     private val log: (String) -> Unit = {},
 ) {
-    private class Running(val process: Process, val model: File, val port: Int, val key: String)
+    private class Running(val process: Process, val model: File, val port: Int, val key: String) {
+        /** Whose instructions it has read last. */
+        var mode: Mode? = null
+    }
 
     /** One job. `cancel` can be called from any thread, also before the engine has started. */
     class Call {
@@ -50,6 +58,7 @@ class Engine(
         Refinement.refine(text, mode) { system, user ->
             val begin = System.nanoTime()
             val engine = start(model, call)
+            prepare(engine, mode, system, call)
             val ready = System.nanoTime()
             chat(engine, system, user, call).also {
                 val end = System.nanoTime()
@@ -69,6 +78,7 @@ class Engine(
         running?.let { if (it.model == model && it.process.isAlive) return it }
         stop()
         call.check()
+        prepared.mkdirs()
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         // Other apps on the phone can reach 127.0.0.1 too, so the engine only answers to this key.
         val key = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -77,6 +87,7 @@ class Engine(
             "--reasoning", "off", "-c", "4096", "-np", "1", "-t", "$threads",
             // Without a second, rearranged copy of the model: as fast on a phone, and it saves about 700 MB.
             "--no-repack",
+            "--slot-save-path", prepared.path,
         )
         builder.directory(libraries).redirectErrorStream(true)
         builder.environment()["LD_LIBRARY_PATH"] = libraries.path
@@ -126,12 +137,48 @@ class Engine(
         0
     }
 
-    private fun chat(engine: Running, system: String, user: String, call: Call): String {
+    private fun prepare(engine: Running, mode: Mode, system: String, call: Call) {
+        if (engine.mode == mode) return
+        engine.mode = null
+        // Another engine or model cannot use it. The folder of the libraries changes with every update of the app.
+        val owner = fingerprint("${libraries.path} ${engine.model.path}")
+        val file = File(prepared, "$owner-${fingerprint(system)}.bin")
+        if (!file.exists() || !slot(engine, "restore", file)) {
+            prepared.listFiles()?.filter { it == file || !it.name.startsWith(owner) }?.forEach { it.delete() }
+            chat(engine, system, Refinement.userMessage("hello"), call, maxTokens = 1)
+            if (!slot(engine, "save", file)) file.delete()
+        }
+        engine.mode = mode
+    }
+
+    private fun fingerprint(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+
+    private fun slot(engine: Running, action: String, file: File): Boolean = try {
+        val body = JSONObject().put("filename", file.name).toString().toByteArray()
+        val connection = open(engine.port, "/slots/0?action=$action", 10_000)
+        try { post(connection, engine, body) == 200 } finally { connection.disconnect() }
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun post(connection: HttpURLConnection, engine: Running, body: ByteArray): Int {
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Authorization", "Bearer ${engine.key}")
+        connection.setFixedLengthStreamingMode(body.size)
+        connection.outputStream.use { it.write(body) }
+        return connection.responseCode
+    }
+
+    private fun chat(engine: Running, system: String, user: String, call: Call, maxTokens: Int? = null): String {
         fun message(role: String, content: String) = JSONObject().put("role", role).put("content", content)
         val body = JSONObject()
             .put("stream", false)
             .put("temperature", 0.2)
             .put("messages", JSONArray().put(message("system", system)).put(message("user", user)))
+            .apply { if (maxTokens != null) put("max_tokens", maxTokens) }
             .toString().toByteArray()
         val status: Int
         val reply: String
@@ -140,13 +187,7 @@ class Engine(
             call.connection = connection
             try {
                 call.check()
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.setRequestProperty("Authorization", "Bearer ${engine.key}")
-                connection.setFixedLengthStreamingMode(body.size)
-                connection.outputStream.use { it.write(body) }
-                status = connection.responseCode
+                status = post(connection, engine, body)
                 val stream = if (status < 400) connection.inputStream else connection.errorStream
                 reply = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
             } finally {

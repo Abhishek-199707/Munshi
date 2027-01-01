@@ -48,7 +48,10 @@ To also run the tests with a real model, set `MUNSHI_TEST_ENGINE` to a `llama-se
 ## Known limitations
 
 - The engine runs on the processor only. It stops two minutes after the last text to free memory, and then has to
-  load the model again.
+  load the model again. On a OnePlus 15R a short text takes about 1 to 8 seconds.
+- The first Fix and the first Polish after an update take longer (about 15 seconds). The engine then reads the
+  instructions, and keeps the result in the app's cache for later. The cache never holds the user's text.
+- Gemma 4 E2B still makes some grammar mistakes, so read the text before inserting it.
 - Some apps with their own text menu do not show the Munshi entries.
 - No feelings, keyboard or sign-in yet.
 

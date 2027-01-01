@@ -174,10 +174,12 @@ class RealEngineTest {
     private val program = System.getenv("MUNSHI_TEST_ENGINE")?.let(::File)
     private val model = System.getenv("MUNSHI_TEST_MODEL")?.let(::File)
 
+    private val prepared: File = Files.createTempDirectory("munshi").toFile()
+
     private fun withEngine(work: (Engine, File) -> Unit) {
         assumeTrue(program != null && model != null, "no engine given")
-        val engine = Engine(program!!, program.parentFile)
-        try { work(engine, model!!) } finally { engine.stop() }
+        val engine = Engine(program!!, program.parentFile, prepared)
+        try { work(engine, model!!) } finally { engine.stop(); prepared.deleteRecursively() }
     }
 
     /** Works with any model, also one too small to edit anything: its reply may then be refused. */
@@ -197,6 +199,22 @@ class RealEngineTest {
         answered(ask("hello"))
         engine.stop()
         answered(ask("hello"))
+    }
+
+    @Test fun `reads the instructions once per mode, also after a restart or with a damaged file`() = withEngine { engine, model ->
+        fun ask(mode: Mode) = try { engine.refine("hello", mode, model) } catch (e: MunshiException) { e.message!! }
+        fun files() = prepared.listFiles()!!.associate { it.name to it.lastModified() }
+        File(prepared, "from-an-older-version.bin").writeText("old")
+        val first = listOf(ask(Mode.FIX), ask(Mode.POLISH))
+        val saved = files()
+        assertEquals(2, saved.size)
+        engine.stop()
+        assertEquals(first, listOf(ask(Mode.FIX), ask(Mode.POLISH)))
+        assertEquals(saved, files())
+        engine.stop()
+        prepared.listFiles()!!.forEach { it.writeText("damaged") }
+        ask(Mode.FIX)
+        assertEquals(1, prepared.listFiles()!!.count { it.length() > 100 })
     }
 
     @Test fun `a real model fixes and polishes`() = withEngine { engine, model ->
