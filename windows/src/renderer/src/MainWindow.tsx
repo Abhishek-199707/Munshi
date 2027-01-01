@@ -50,6 +50,9 @@ export function MainWindow() {
           <Checkbox checked={state.askBeforeInserting} onChange={window.munshi.setAskBeforeInserting}>
             Ask me before inserting
           </Checkbox>
+          <Checkbox checked={state.showShortcuts} onChange={window.munshi.setShowShortcuts}>
+            Show shortcuts when I select text
+          </Checkbox>
           {state.startWithWindows !== undefined && (
             <Checkbox checked={state.startWithWindows} onChange={window.munshi.setStartWithWindows}>
               Start Munshi with Windows

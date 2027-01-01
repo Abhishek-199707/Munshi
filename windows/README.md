@@ -7,11 +7,13 @@ Status: preview (0.2).
 
 - **Fix** corrects spelling and grammar and keeps your own words. **Polish** rewrites as clear English.
 - The new text appears in a panel on the right of the screen, away from your text. Drag it by its title to
-  move it. Choose **Insert** (Ctrl+Alt+Enter) or
-  **Don't insert** (Ctrl+Alt+X).
+  move it. Choose **Insert** (Ctrl+Alt+Enter) or **Don't insert** (Ctrl+Alt+X).
 - In the panel you can also choose a feeling: Original, Friendly, Polite, Professional, Confident,
   Apologetic or Excited.
 - To insert the text without being asked, turn off **Ask me before inserting** in the Munshi window.
+
+- When you select text with the mouse, a small hint next to it shows the two shortcuts. To switch it off, use
+  **Show shortcuts when I select text** in the Munshi window.
 
 ## Build and run
 
@@ -42,7 +44,7 @@ cd "$env:LOCALAPPDATA\Programs\munshi-windows"
 |---|---|
 | `shared/` | The Fix and Polish instructions, the model list and the logo, copied unchanged from the Mac repository |
 | `src/core/` | The rules in TypeScript: reply cleaning, edit check, model choice, feelings (`tones.ts`) |
-| `src/main/` | The app: tray and shortcuts (`index.ts`), the text being worked on (`job.ts`), copy and paste (`selection.ts`, `clipboard.ts`, `win32.ts`), engine process, downloads, command line |
+| `src/main/` | The app: tray and shortcuts (`index.ts`), the text being worked on (`job.ts`), the hint (`hints.ts`), copy and paste (`selection.ts`, `clipboard.ts`, `win32.ts`), engine process, downloads, command line |
 | `src/renderer/` | The window, and the status card and preview panel (`Pill.tsx`), in React and Tailwind |
 | `scripts/` | Engine download, command-line launcher, black-box checks |
 
@@ -61,6 +63,9 @@ the folder to free the space. `munshi.log` there records events such as errors a
   the text goes there. Ctrl+Z undoes it.
 - The text you select passes through the clipboard. Munshi keeps its own result out of the Windows
   clipboard history, but the app you copy from may not do the same for the original.
+- For the hint, Munshi checks the position, the button and the shape of the mouse pointer up to 20 times a second while
+  it is ready. It does not read the text, the clipboard or the keys for that. The hint stays away in apps with a
+  text pointer of their own, and when you select with the keyboard.
 - No right-click menu entry and no Google sign-in yet.
 
 ## Origin and licences

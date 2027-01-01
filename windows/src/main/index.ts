@@ -21,6 +21,7 @@ import { isTone } from '../core/tones'
 import type { AppState, Availability } from '../shared'
 import { download } from './downloader'
 import { engineState, onEngineChange, stopEngine, warmUp } from './engine'
+import { watchSelections } from './hints'
 import { chooseTone, discardJob, hasJob, insertJob, isWorking, listenToJob, showJob, startJob } from './job'
 import { log, logError } from './log'
 import {
@@ -32,8 +33,10 @@ import {
   modelStatuses,
   setAskBeforeInserting,
   setPick,
+  setShowShortcuts,
+  showShortcuts,
 } from './store'
-import { closeMainWindow, createPill, sendState, showMainWindow, showPill, stopCard } from './windows'
+import { closeMainWindow, createPill, hideHint, sendState, showMainWindow, showPill, stopCard } from './windows'
 
 const HIDDEN = '--hidden'
 const SHORTCUTS: { mode: Mode; title: string; accelerator: string; keys: string }[] = [
@@ -122,6 +125,7 @@ function quitCleanly(event: Electron.Event): void {
 // MARK: Fix and Polish
 
 function runOnSelection(mode: Mode): void {
+  hideHint()
   if (availability() === 'no-model') {
     showPill({ kind: 'error', message: 'Munshi is not ready yet. Download a model first.' })
     return showMainWindow()
@@ -208,6 +212,10 @@ function listenToWindow(): void {
     setAskBeforeInserting(on === true)
     refresh()
   })
+  ipcMain.on('show-shortcuts', (_e, on: unknown) => {
+    setShowShortcuts(on === true)
+    refresh()
+  })
   ipcMain.on('choose-tone', (_e, tone: unknown) => {
     if (isTone(tone)) void chooseTone(tone)
   })
@@ -241,6 +249,7 @@ function currentState(): AppState {
       available: globalShortcut.isRegistered(accelerator),
     })),
     askBeforeInserting: askBeforeInserting(),
+    showShortcuts: showShortcuts(),
     lastError,
   }
   if (downloading) {
@@ -268,6 +277,8 @@ function refresh(): void {
   const state = currentState()
   sendState(state)
   updateTray(state)
+  const hints = state.showShortcuts && state.availability === 'ready' && !hasJob() && !quitting
+  watchSelections(hints ? state.shortcuts.filter((s) => s.available) : [])
 }
 
 function updateTray(state: AppState): void {

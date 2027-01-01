@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import { BrowserWindow, Notification, type Rectangle, screen, shell } from 'electron'
 import { choosePlace, keepInside, left, MARGIN, type Place, textRect } from '../core/place'
-import type { AppState, PillState } from '../shared'
+import type { AppState, Hint, PillState } from '../shared'
 import { log, logError } from './log'
 import { frontWindowAndCaret } from './win32'
 
@@ -12,8 +12,10 @@ const WIDTH = 376
 const FIRST_HEIGHT = 130
 /** With three lines of text and everything else, the preview is about this high. */
 const PREVIEW_HEIGHT = 400
+/** The hint, with its shadow. */
+export const HINT = { width: 260, height: 48 }
 const ANSWER_MS = 4000
-const SHOW_FOR_MS = { ready: 4000, done: 2000, note: 6000, error: 6000 }
+const SHOW_FOR_MS = { ready: 4000, hint: 4000, done: 2000, note: 6000, error: 6000 }
 
 let main: BrowserWindow | undefined
 let pill: BrowserWindow | undefined
@@ -27,6 +29,7 @@ let quitting = false
 let area: Rectangle | undefined
 let place: Place = { side: 'right', edge: 'bottom', maxHeight: PREVIEW_HEIGHT }
 let height = FIRST_HEIGHT
+let hintAt: Rectangle | undefined
 /** Where the user dragged the card to. */
 let dragged: { x: number; y: number } | undefined
 /** From the corner of the card to the mouse. */
@@ -56,7 +59,7 @@ export function showMainWindow(): void {
   main = new BrowserWindow({
     title: 'Munshi',
     width: 560,
-    height: 680,
+    height: 708,
     useContentSize: true,
     resizable: false,
     maximizable: false,
@@ -103,7 +106,7 @@ export function createPill(): void {
     if (card) sendCard(window, card)
   })
   window.webContents.ipc.on('card-height', (_e, wanted: unknown) => {
-    if (typeof wanted !== 'number' || !Number.isFinite(wanted) || !window.isVisible()) return
+    if (typeof wanted !== 'number' || !Number.isFinite(wanted) || !window.isVisible() || card?.kind === 'hint') return
     height = Math.round(Math.max(60, Math.min(wanted, place.maxHeight)))
     setBounds()
   })
@@ -150,7 +153,7 @@ function losePill(window: BrowserWindow, why: string): void {
   }, 100)
 }
 
-const sendCard = (window: BrowserWindow, state: PillState): void =>
+const sendCard = (window: BrowserWindow, state?: PillState): void =>
   window.webContents.send('pill', { state, maxHeight: place.maxHeight })
 
 /** Chooses the place for the text that is selected now. The card stays there until the next text. */
@@ -177,6 +180,19 @@ export function placeCard(): void {
 export function showPill(state: PillState): void {
   card = state
   present()
+}
+
+export const isCardOpen = (): boolean => card !== undefined && card.kind !== 'hint'
+
+/** Uses the window of the card, which has nothing else to show then. */
+export function showHint(at: Rectangle, shortcuts: Hint[]): void {
+  if (isCardOpen()) return
+  hintAt = at
+  showPill({ kind: 'hint', shortcuts })
+}
+
+export function hideHint(): void {
+  if (card?.kind === 'hint') closePill()
 }
 
 /** Shows `card`, if there is one, in a new window if need be. Never throws: that would stop the text too. */
@@ -224,7 +240,10 @@ function sayCardFailed(): void {
 function setBounds(): void {
   if (!pill || !area) return
   const y = place.edge === 'top' ? area.y + MARGIN : area.y + area.height - height - MARGIN
-  const next = keepInside(area, { x: left(area, place.side, WIDTH), y, ...dragged, width: WIDTH, height })
+  const next =
+    card?.kind === 'hint' && hintAt
+      ? hintAt
+      : keepInside(area, { x: left(area, place.side, WIDTH), y, ...dragged, width: WIDTH, height })
   const now = pill.getBounds()
   if (now.x !== next.x || now.y !== next.y || now.width !== next.width || now.height !== next.height) pill.setBounds(next)
 }
@@ -237,4 +256,6 @@ export function closePill(): void {
   grip = undefined
   pill?.setIgnoreMouseEvents(true)
   pill?.hide()
+  // So that the next card does not start with a glimpse of this one.
+  if (pill) sendCard(pill)
 }

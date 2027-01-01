@@ -1,9 +1,10 @@
 import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import mark from '../../../shared/logo/munshi-icon.svg'
 import { TONES, type Tone } from '../../core/tones'
-import type { PillState } from '../../shared'
+import type { Hint, PillState } from '../../shared'
 
 const WORKING = { fix: 'Fixing your text…', polish: 'Polishing your text…' }
+const ACTIONS = { fix: 'Fix', polish: 'Polish' }
 const DONE = { fix: 'Your text is fixed', polish: 'Your text is polished' }
 const FEELINGS: Record<Tone, string> = {
   original: 'Original',
@@ -18,7 +19,7 @@ const FEELINGS: Record<Tone, string> = {
 type Preview = Extract<PillState, { kind: 'preview' }>
 const LOADING = 'The AI model is loading first. This happens once after Munshi starts.'
 
-function describe(state: Exclude<PillState, Preview>): { title: string; detail?: string } {
+function describe(state: Exclude<PillState, Preview | { kind: 'hint' }>): { title: string; detail?: string } {
   switch (state.kind) {
     case 'working':
       return {
@@ -43,10 +44,11 @@ function describe(state: Exclude<PillState, Preview>): { title: string; detail?:
 }
 
 export function Pill() {
-  const [card, setCard] = useState<{ state: PillState; maxHeight: number }>()
+  const [card, setCard] = useState<{ state?: PillState; maxHeight: number }>()
   useEffect(() => window.munshi.onPill(setCard), [])
-  if (!card) return null
+  if (!card?.state) return null
   const { state, maxHeight } = card
+  if (state.kind === 'hint') return <ShortcutHint shortcuts={state.shortcuts} />
   if (state.kind === 'preview') return <PreviewPanel {...state} maxHeight={maxHeight} />
 
   const { title, detail } = describe(state)
@@ -74,6 +76,18 @@ export function Pill() {
     </Card>
   )
 }
+
+const ShortcutHint = ({ shortcuts }: { shortcuts: Hint[] }) => (
+  <div className="flex h-screen items-center p-1.5">
+    <p className="flex h-full items-center gap-4 rounded-full border border-white/20 bg-ink-900 px-4 text-[13px] whitespace-nowrap text-white shadow-md">
+      {shortcuts.map(({ mode, keys }) => (
+        <span key={mode}>
+          <span className="font-semibold">{ACTIONS[mode]}</span> <kbd className="ml-0.5 font-sans text-white/80">{keys}</kbd>
+        </span>
+      ))}
+    </p>
+  </div>
+)
 
 /** The new text, to read before it is inserted. */
 function PreviewPanel({ mode, tone, text, running, error, insertKeys, discardKeys, maxHeight }: Preview & { maxHeight: number }) {

@@ -2,6 +2,7 @@
 // job object that ends the engine together with Munshi. Off Windows (tests) only killWithParent may be called.
 import koffi from 'koffi'
 import { MunshiError } from '../core/error'
+import type { Sample } from '../core/gesture'
 import type { Rect } from '../core/place'
 
 const isWindows = process.platform === 'win32'
@@ -22,6 +23,16 @@ function load() {
     GetWindowThreadProcessId: user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr window, void *process)'),
     AttachThreadInput: user32.func('int __stdcall AttachThreadInput(uint32 thread, uint32 to, int attach)'),
     GetCurrentThreadId: kernel32.func('uint32 __stdcall GetCurrentThreadId()'),
+    GetCursorInfo: user32.func('int __stdcall GetCursorInfo(_Inout_ uint8 *info)'),
+    LoadCursorW: user32.func('intptr __stdcall LoadCursorW(intptr module, intptr name)'),
+    GetLastInputInfo: user32.func('int __stdcall GetLastInputInfo(_Inout_ uint8 *info)'),
+    GetDoubleClickTime: user32.func('uint32 __stdcall GetDoubleClickTime()'),
+    GetSystemMetrics: user32.func('int __stdcall GetSystemMetrics(int index)'),
+    GetClassNameW: user32.func('int __stdcall GetClassNameW(intptr window, _Out_ uint8 *name, int length)'),
+    SendMessageTimeoutW: user32.func(
+      'intptr __stdcall SendMessageTimeoutW(intptr window, uint32 message, intptr w, intptr l, uint32 flags, uint32 timeout, _Out_ uint8 *result)',
+    ),
+    IsZoomed: user32.func('int __stdcall IsZoomed(intptr window)'),
     IsIconic: user32.func('int __stdcall IsIconic(intptr window)'),
     ShowWindow: user32.func('int __stdcall ShowWindow(intptr window, int command)'),
     GetClipboardSequenceNumber: user32.func('uint32 __stdcall GetClipboardSequenceNumber()'),
@@ -83,12 +94,77 @@ export function pressCtrl(key: keyof typeof KEYS): void {
   }
 }
 
+// MARK: Mouse
+
+const MOUSE = Buffer.alloc(24) // CURSORINFO
+const LAST_INPUT = Buffer.alloc(8) // LASTINPUTINFO
+let beam = 0
+
+export const doubleClickTime = (): number => api().GetDoubleClickTime()
+
+/** In physical pixels. The order of the calls matters to `watchGestures`: button, time, place. */
+export function readMouse(): Sample {
+  const w = api()
+  beam ||= Number(w.LoadCursorW(0, 32513)) // IDC_IBEAM, the same handle in every app
+  // The button itself, so the right one when the user has swapped them (SM_SWAPBUTTON).
+  const button = w.GetAsyncKeyState(w.GetSystemMetrics(23) ? 2 : 1)
+  LAST_INPUT.writeUInt32LE(LAST_INPUT.length, 0)
+  w.GetLastInputInfo(LAST_INPUT)
+  MOUSE.writeUInt32LE(MOUSE.length, 0)
+  const known = w.GetCursorInfo(MOUSE) !== 0
+  return {
+    time: performance.now(),
+    down: (button & 0x8000) !== 0,
+    pressed: (button & 1) !== 0,
+    x: MOUSE.readInt32LE(16),
+    y: MOUSE.readInt32LE(20),
+    beam: known && Number(MOUSE.readBigInt64LE(8)) === beam,
+    window: foregroundWindow(),
+    lastInput: LAST_INPUT.readUInt32LE(4),
+    modifiers: modifiersHeld,
+  }
+}
+
 // MARK: Windows
 
 export const foregroundWindow = (): number => Number(api().GetForegroundWindow())
 
+export function isOwnWindow(): boolean {
+  const owner = Buffer.alloc(4)
+  api().GetWindowThreadProcessId(foregroundWindow(), owner)
+  return owner.readUInt32LE(0) === process.pid
+}
+
+/** GUITHREADINFO of the app in front, if it can be had. */
+function inputState(front: number): Buffer | undefined {
+  const info = Buffer.alloc(72)
+  info.writeUInt32LE(info.length, 0)
+  return api().GetGUIThreadInfo(api().GetWindowThreadProcessId(front, null), info) ? info : undefined
+}
+
+/** Whether text is selected in the field the user is in. Undefined when it is not one that can be asked. */
+export const hasSelection = (): Promise<boolean | undefined> =>
+  selectionIn(Number(inputState(foregroundWindow())?.readBigInt64LE(16) ?? 0))
+
+/** Only Windows' own text fields, also inside .NET apps (WindowsForms10.EDIT.…), answer this. They say from where to where, not what. */
+export function selectionIn(field: number): Promise<boolean | undefined> {
+  const name = Buffer.alloc(128)
+  const length = field ? api().GetClassNameW(field, name, name.length / 2) : 0
+  if (!/(^|\.)(rich)?edit/i.test(name.toString('utf16le', 0, length * 2))) return Promise.resolve(undefined)
+  const result = Buffer.alloc(8)
+  return new Promise((resolve) => {
+    // EM_GETSEL, in another thread and for at most 100 ms, in case the app is busy (SMTO_ABORTIFHUNG).
+    api().SendMessageTimeoutW.async(field, 0xb0, 0, 0, 2, 100, result, (error: unknown, answered: number) => {
+      const range = result.readUInt32LE(0)
+      // All ones: the text is too long for this message.
+      if (error || !answered || range === 0xffffffff) resolve(undefined)
+      else resolve((range & 0xffff) !== range >>> 16)
+    })
+  })
+}
+
 /** The window in front and, when its app tells Windows, the text cursor in it. In physical pixels. */
-export function frontWindowAndCaret(): { window: Rect; caret?: Rect } | undefined {
+export function frontWindowAndCaret(): { window: Rect; maximized: boolean; caret?: Rect } | undefined {
   const w = api()
   const rect = Buffer.alloc(16)
   const readRect = (b: Buffer, at: number): Rect => {
@@ -98,18 +174,17 @@ export function frontWindowAndCaret(): { window: Rect; caret?: Rect } | undefine
   const front = foregroundWindow()
   if (!front || !w.GetWindowRect(front, rect)) return undefined
   const window = readRect(rect, 0)
+  const maximized = w.IsZoomed(front) !== 0
 
-  const info = Buffer.alloc(72) // GUITHREADINFO
-  info.writeUInt32LE(info.length, 0)
-  const owner = w.GetWindowThreadProcessId(front, null)
-  const holder = w.GetGUIThreadInfo(owner, info) ? Number(info.readBigInt64LE(48)) : 0
-  if (!holder) return { window }
+  const info = inputState(front)
+  const holder = Number(info?.readBigInt64LE(48) ?? 0)
+  if (!info || !holder) return { window, maximized }
   const caret = readRect(info, 56)
   const point = Buffer.alloc(8)
   point.writeInt32LE(caret.x, 0)
   point.writeInt32LE(caret.y, 4)
-  if (!caret.height || !w.ClientToScreen(holder, point)) return { window }
-  return { window, caret: { ...caret, x: point.readInt32LE(0), y: point.readInt32LE(4) } }
+  if (!caret.height || !w.ClientToScreen(holder, point)) return { window, maximized }
+  return { window, maximized, caret: { ...caret, x: point.readInt32LE(0), y: point.readInt32LE(4) } }
 }
 
 export const windowExists = (window: number): boolean => api().IsWindow(window) !== 0

@@ -41,6 +41,10 @@ export const setPick = (id: string): void => saveSetting('model', id)
 export const askBeforeInserting = (): boolean => readSettings().askBeforeInserting !== false
 export const setAskBeforeInserting = (on: boolean): void => saveSetting('askBeforeInserting', on)
 
+/** Whether to show the shortcuts next to text that was just selected. */
+export const showShortcuts = (): boolean => readSettings().showShortcuts !== false
+export const setShowShortcuts = (on: boolean): void => saveSetting('showShortcuts', on)
+
 export function loadCatalog(): CatalogModel[] {
   const override = process.env.MUNSHI_CATALOG
   if (!override) return parseCatalog(shippedCatalog)

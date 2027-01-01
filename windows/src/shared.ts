@@ -26,9 +26,16 @@ export interface AppState {
   downloadError?: string
   shortcuts: { mode: Mode; keys: string; available: boolean }[]
   askBeforeInserting: boolean
+  showShortcuts: boolean
   /** Missing in development builds, where there is no installed app to start. */
   startWithWindows?: boolean
   lastError?: string
+}
+
+/** An action and its shortcut. */
+export interface Hint {
+  mode: Mode
+  keys: string
 }
 
 export type PillState =
@@ -48,18 +55,21 @@ export type PillState =
     }
   | { kind: 'done'; mode: Mode }
   | { kind: 'ready' }
+  /** The shortcuts, next to text that was just selected. */
+  | { kind: 'hint'; shortcuts: Hint[] }
   | { kind: 'note' | 'error'; message: string }
 
 export interface MunshiApi {
   getState(): Promise<AppState>
   onState(listener: (state: AppState) => void): () => void
-  /** `maxHeight` is the room that the card has. */
-  onPill(listener: (card: { state: PillState; maxHeight: number }) => void): () => void
+  /** `maxHeight` is the room that the card has. Without a state there is no card. */
+  onPill(listener: (card: { state?: PillState; maxHeight: number }) => void): () => void
   download(id: string): void
   cancelDownload(): void
   useModel(id: string): void
   setStartWithWindows(on: boolean): void
   setAskBeforeInserting(on: boolean): void
+  setShowShortcuts(on: boolean): void
   chooseTone(tone: Tone): void
   insert(): void
   /** Also cancels the first result while it is being made. */

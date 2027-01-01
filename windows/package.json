@@ -1,7 +1,7 @@
 {
   "name": "munshi-windows",
   "productName": "Munshi",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Munshi for Windows: Fix and Polish selected text with an AI model that runs on this PC.",
   "author": "Munshi",

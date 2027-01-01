@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { choosePlace, keepInside, left, MARGIN, type Rect, textRect } from '../src/core/place'
+import { choosePlace, isFullScreen, keepInside, left, MARGIN, placeHint, type Rect, textRect } from '../src/core/place'
 
 const WIDTH = 376
 const NEEDED = 400
@@ -65,4 +65,57 @@ test('the text ends at the text cursor, or else at the mouse', () => {
 
 test('a dragged card stays on the screen', () => {
   expect(keepInside(screen, { x: 5000, y: -50, width: 376, height: 300 })).toEqual({ x: 1160, y: 0, width: 376, height: 300 })
+})
+
+const HINT = { width: 316, height: 48 }
+const at = (x: number, y: number) => ({ x, y })
+
+test('the hint is just after a selection within a line, whichever way it was dragged', () => {
+  const expected = { x: 512, y: 276 }
+  expect(placeHint(screen, { start: at(200, 300), end: at(500, 300), clicks: 1 }, undefined, HINT)).toEqual(expected)
+  expect(placeHint(screen, { start: at(500, 300), end: at(200, 300), clicks: 1 }, undefined, HINT)).toEqual(expected)
+})
+
+test('without room on the right the hint is below the line, or above it at the bottom', () => {
+  expect(placeHint(screen, { start: at(900, 300), end: at(1500, 300), clicks: 1 }, undefined, HINT)).toEqual({ x: 1220, y: 324 })
+  expect(placeHint(screen, { start: at(900, 790), end: at(1500, 790), clicks: 1 }, undefined, HINT)).toEqual({ x: 1220, y: 718 })
+})
+
+test('the hint is below or above several lines, on the side where the mouse is', () => {
+  expect(placeHint(screen, { start: at(200, 300), end: at(500, 400), clicks: 1 }, undefined, HINT)).toEqual({ x: 512, y: 424 })
+  expect(placeHint(screen, { start: at(500, 400), end: at(200, 300), clicks: 1 }, undefined, HINT)).toEqual({ x: 212, y: 228 })
+  expect(placeHint(screen, { start: at(500, 40), end: at(200, 800), clicks: 1 }, undefined, HINT)).toBeUndefined()
+})
+
+test('the hint is below a word, and below a paragraph as far as the text cursor tells', () => {
+  const click = { start: at(400, 300), end: at(400, 300) }
+  expect(placeHint(screen, { ...click, clicks: 2 }, undefined, HINT)).toEqual({ x: 412, y: 324 })
+  const caret = { x: 600, y: 360, width: 1, height: 20 }
+  expect(placeHint(screen, { ...click, clicks: 3 }, caret, HINT)).toEqual({ x: 412, y: 404 })
+})
+
+test('the hint never leaves the screen or touches the lines that the mouse was on', () => {
+  const wrong: unknown[] = []
+  for (const area of [screen, { x: -1920, y: -200, width: 1920, height: 1040 }, { x: 48, y: 48, width: 752, height: 400 }]) {
+    for (let sx = area.x; sx < area.x + area.width; sx += 90)
+      for (let sy = area.y; sy < area.y + area.height; sy += 45)
+        for (let ex = area.x; ex < area.x + area.width; ex += 90)
+          for (let ey = area.y; ey < area.y + area.height; ey += 45) {
+            const hint = placeHint(area, { start: at(sx, sy), end: at(ex, ey), clicks: 1 }, undefined, HINT)
+            if (!hint) continue
+            const box = { ...hint, ...HINT }
+            const top = Math.min(sy, ey)
+            const text = { x: Math.min(sx, ex), y: top, width: Math.abs(ex - sx), height: Math.abs(ey - sy) + 1 }
+            const inside = keepInside(area, box)
+            if (inside.x !== box.x || inside.y !== box.y || overlap(box, text)) wrong.push({ box, text })
+          }
+  }
+  expect(wrong).toEqual([])
+})
+
+test('full screen is the whole screen, but not a maximised window', () => {
+  const display = { x: 0, y: 0, width: 1536, height: 864 }
+  expect(isFullScreen(display, display, false)).toBe(true)
+  expect(isFullScreen({ x: -7, y: -7, width: 1550, height: 878 }, display, true)).toBe(false)
+  expect(isFullScreen({ x: -7, y: -7, width: 1550, height: 830 }, display, false)).toBe(false)
 })

@@ -11,7 +11,7 @@ const api: MunshiApi = {
   getState: () => ipcRenderer.invoke('get-state'),
   onState: (listener) => listen('state', listener),
   onPill: (listener) => {
-    const stop = listen<{ state: PillState; maxHeight: number }>('pill', (card) => {
+    const stop = listen<{ state?: PillState; maxHeight: number }>('pill', (card) => {
       listener(card)
       ipcRenderer.send('pill-shown')
     })
@@ -23,6 +23,7 @@ const api: MunshiApi = {
   useModel: (id) => ipcRenderer.send('use-model', id),
   setStartWithWindows: (on) => ipcRenderer.send('start-with-windows', on),
   setAskBeforeInserting: (on) => ipcRenderer.send('ask-before-inserting', on),
+  setShowShortcuts: (on) => ipcRenderer.send('show-shortcuts', on),
   chooseTone: (tone) => ipcRenderer.send('choose-tone', tone),
   insert: () => ipcRenderer.send('insert'),
   discard: () => ipcRenderer.send('discard'),
