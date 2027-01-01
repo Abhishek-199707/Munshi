@@ -1,0 +1,178 @@
+package app.munshi.core
+
+import com.sun.net.httpserver.HttpServer
+import java.io.File
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.security.MessageDigest
+import kotlin.test.*
+import org.junit.jupiter.api.Assumptions.assumeTrue
+
+class RefinementTest {
+    @Test fun `sends the instructions and the marked text, and restores the whitespace`() {
+        val sent = mutableListOf<String>()
+        val result = Refinement.refine("\n  helo world \n", Mode.FIX) { system, user ->
+            sent += system; sent += user
+            "Hello world."
+        }
+        assertEquals(listOf(Mode.FIX.systemPrompt, "<text>\nhelo world\n</text>"), sent)
+        assertEquals("\n  Hello world. \n", result)
+    }
+
+    @Test fun `instructions are the shared files`() {
+        for (mode in Mode.entries) {
+            val shared = File("../../core/prompts/${mode.name.lowercase()}.txt").readText()
+            assertEquals(shared.replace("\r\n", "\n").trimEnd('\n'), mode.systemPrompt)
+        }
+        assertNotEquals(Mode.FIX.systemPrompt, Mode.POLISH.systemPrompt)
+    }
+
+    @Test fun `blank and too long text never reach the model`() {
+        assertEquals(" \n", Refinement.refine(" \n", Mode.POLISH) { _, _ -> fail("called") })
+        assertFailsWith<MunshiException> { Refinement.refine("a".repeat(4001), Mode.FIX) { _, _ -> fail("called") } }
+    }
+
+    @Test fun `empty replies and answers are refused`() {
+        for (reply in listOf("", "<text>\n</text>", "\"\"")) {
+            assertFailsWith<MunshiException> { Refinement.refine("helo", Mode.FIX) { _, _ -> reply } }
+        }
+        val e = assertFailsWith<MunshiException> {
+            Refinement.refine("what is the capital of france", Mode.FIX) { _, _ -> "Paris. ".repeat(30) }
+        }
+        assertContains(e.message!!, "not an edit")
+    }
+
+    @Test fun `cleans the reply`() {
+        for ((reply, original, expected) in listOf(
+            Triple("<text>\n```\nHello.\n```\n</text>", "helo", "Hello."),
+            Triple("```text\nHello.\n```", "helo", "Hello."),
+            Triple("“Hello.”", "helo", "Hello."),
+            Triple("\"Hello.\"", "\"helo\"", "\"Hello.\""),
+            Triple("Use the <text> tag.", "use the <text> tag", "Use the <text> tag."),
+        )) assertEquals(expected, Refinement.clean(reply, original))
+    }
+
+    @Test fun `length is measured in characters as the reader sees them`() {
+        val input = "कि".repeat(8)
+        assertTrue(Refinement.looksLikeEdit("a".repeat(32), input, Mode.FIX))
+        assertFalse(Refinement.looksLikeEdit("a".repeat(33), input, Mode.FIX))
+    }
+}
+
+private fun entry(id: String, min: Int, rec: Int, url: String = "https://example.com/a", file: String = "$id.gguf") =
+    """{"id":"$id","name":"$id","file":${org.json.JSONObject.quote(file)},"url":"$url","sha256":"ab","size_bytes":1,"min_ram_gb":$min,"recommended_ram_gb":$rec}"""
+
+private fun parse(vararg entries: String) = Catalog.parse("""{"version":1,"models":[${entries.joinToString()}]}""")
+
+class CatalogTest {
+    private val models = parse(entry("small", 8, 8), entry("large", 16, 24), entry("twin", 16, 24))
+
+    @Test fun `recommends the most capable model that is comfortable in memory`() {
+        assertEquals("large", Catalog.recommended(models, 32)?.id)
+        assertEquals("small", Catalog.recommended(models, 16)?.id)
+        assertNull(Catalog.recommended(models, 4))
+        assertEquals("large", Catalog.recommended(models.drop(1), 16)?.id)
+    }
+
+    @Test fun `uses the pick, then the recommendation, then anything, if installed`() {
+        fun use(ram: Int, pick: String?, vararg installed: String) =
+            Catalog.inUse(models, ram, pick) { it.id in installed }?.id
+        assertEquals("large", use(8, "large", "small", "large"))
+        assertEquals("small", use(8, "large", "small"))
+        assertEquals("twin", use(8, null, "twin"))
+        assertNull(use(8, "small"))
+    }
+
+    @Test fun `refuses unsafe entries`() {
+        for (bad in listOf(
+            entry("a", 8, 8, url = "http://example.com/a"),
+            entry("a", 8, 8, url = "file:///a"),
+            entry("a", 8, 8, file = "../a"),
+            entry("a", 8, 8, file = "b/a"),
+            entry("a", 8, 8).replace("\"size_bytes\":1", "\"size_bytes\":\"1\""),
+        )) assertFailsWith<MunshiException>(bad) { parse(bad) }
+    }
+
+    @Test fun `the shipped catalogue is valid`() {
+        val shipped = Catalog.parse(File("../app/src/main/assets/catalog.json").readText())
+        assertEquals("gemma4-e2b", Catalog.recommended(shipped, 8)?.id)
+        assertTrue(shipped.all { it.sha256.length == 64 && it.url.startsWith("https://") })
+    }
+}
+
+class DownloaderTest {
+    private val content = ByteArray(300_000) { it.toByte() }
+    private val sha = MessageDigest.getInstance("SHA-256").digest(content).joinToString("") { "%02x".format(it) }
+    private val folder: File = Files.createTempDirectory("munshi").toFile()
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/model") { it.sendResponseHeaders(200, content.size.toLong()); it.responseBody.use { b -> b.write(content) } }
+        start()
+    }
+    private fun model(path: String = "model", sha256: String = sha, size: Long = content.size.toLong()) =
+        CatalogModel("m", "M", "m.gguf", "http://127.0.0.1:${server.address.port}/$path", sha256, size, 1, 1)
+
+    @AfterTest fun clean() { server.stop(0); folder.deleteRecursively() }
+
+    @Test fun `keeps a file that matches`() {
+        var last = 0L
+        Downloader.download(model(), folder) { last = it }
+        assertContentEquals(content, File(folder, "m.gguf").readBytes())
+        assertEquals(content.size.toLong(), last)
+        assertEquals(1, folder.list()!!.size)
+    }
+
+    @Test fun `keeps nothing when anything is wrong`() {
+        for (bad in listOf(model(sha256 = "0".repeat(64)), model(size = 5), model(size = 300_001), model(path = "missing"))) {
+            assertFailsWith<MunshiException> { Downloader.download(bad, folder) }
+            assertEquals(0, folder.list()!!.size)
+        }
+        var seen = 0L
+        assertFailsWith<MunshiException> { Downloader.download(model(), folder, { seen > 0 }) { seen = it } }
+        assertEquals(0, folder.list()!!.size)
+    }
+}
+
+/** With the real engine: set MUNSHI_TEST_ENGINE to a llama-server and MUNSHI_TEST_MODEL to a model. */
+class RealEngineTest {
+    private val program = System.getenv("MUNSHI_TEST_ENGINE")?.let(::File)
+    private val model = System.getenv("MUNSHI_TEST_MODEL")?.let(::File)
+
+    private fun withEngine(work: (Engine, File) -> Unit) {
+        assumeTrue(program != null && model != null, "no engine given")
+        val engine = Engine(program!!, program.parentFile)
+        try { work(engine, model!!) } finally { engine.stop() }
+    }
+
+    /** Works with any model, also one too small to edit anything: its reply may then be refused. */
+    @Test fun `starts, answers, cancels and starts again`() = withEngine { engine, model ->
+        fun ask(text: String, call: Engine.Call = Engine.Call()): String = try {
+            engine.refine(text, Mode.FIX, model, call)
+        } catch (e: MunshiException) {
+            e.message!!
+        }
+        fun answered(reply: String) =
+            assertTrue("did not" !in reply && "HTTP" !in reply && "stopped" !in reply && "start" !in reply, reply)
+        answered(ask("hello"))
+        assertEquals("Cancelled.", ask("hello", Engine.Call().apply { cancel() }))
+        val call = Engine.Call()
+        Thread { Thread.sleep(50); call.cancel() }.start()
+        assertEquals("Cancelled.", ask("please check this sentense. ".repeat(40), call))
+        answered(ask("hello"))
+        engine.stop()
+        answered(ask("hello"))
+    }
+
+    @Test fun `a real model fixes and polishes`() = withEngine { engine, model ->
+        assumeTrue(model.length() > 1_000_000_000, "the model is too small")
+        val fixed = engine.refine("i has went to office yesterday", Mode.FIX, model)
+        val polished = engine.refine("kal meeting hai, sab log time pe aa jana", Mode.POLISH, model)
+        println("FIX: $fixed\nPOLISH: $polished")
+        assertContains(fixed, "went to")
+        assertContains(polished.lowercase(), "tomorrow")
+    }
+
+    @Test fun `a model that cannot load is a clear failure`() = withEngine { engine, _ ->
+        val e = assertFailsWith<MunshiException> { engine.refine("hello", Mode.FIX, File("missing.gguf")) }
+        assertContains(e.message!!, "stopped before it was ready")
+    }
+}
