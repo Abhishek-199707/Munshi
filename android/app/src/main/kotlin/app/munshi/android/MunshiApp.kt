@@ -9,6 +9,7 @@ import android.util.Log
 import app.munshi.core.Catalog
 import app.munshi.core.CatalogModel
 import app.munshi.core.Engine
+import app.munshi.core.fastCores
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.ceil
@@ -44,7 +45,7 @@ class MunshiApp : Application() {
 
     val engine: Engine by lazy {
         val libraries = File(applicationInfo.nativeLibraryDir)
-        Engine(File(libraries, "libllama-server.so"), libraries, File(cacheDir, "prepared"), log = { Log.i("Munshi", it) })
+        Engine(File(libraries, "libllama-server.so"), libraries, File(cacheDir, "prepared"), fastCores(), log = { Log.i("Munshi", it) })
     }
 
     // A loaded model takes gigabytes, so it only stays for a while in case another text follows.

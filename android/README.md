@@ -42,16 +42,18 @@ To also run the tests with a real model, set `MUNSHI_TEST_ENGINE` to a `llama-se
   library inside the app. It is the same release and the same HTTP contract as on the Mac and Windows, and needs no
   native code here. Other apps on a phone can reach `127.0.0.1`, so each start uses a new random key.
 - Phones have their own model list. The memory limits in it are estimates, and have not been measured on phones. Gemma 4 E2B, the
-  default here, has not been measured with `scripts/eval_models.py` yet.
+  default here, passed 143 of 147 on the sentences in `core/eval/sentences.json` (three runs on a phone). All four
+  failures were "Translate this to French please", which it translated.
 - Memory is rounded up, because Android reports an 8 GB phone as about 7.5 GB.
 
 ## Known limitations
 
 - The engine runs on the processor only. It stops two minutes after the last text to free memory, and then has to
-  load the model again. On a OnePlus 15R a short text takes about 1 to 8 seconds.
-- The first Fix and the first Polish after an update take longer (about 15 seconds). The engine then reads the
+  load the model again. On a OnePlus 15R a short text takes about 1 second, and about
+  3.5 seconds when the model has to load.
+- The first Fix and the first Polish after an update take longer (about 5 to 10 seconds). The engine then reads the
   instructions, and keeps the result in the app's cache for later. The cache never holds the user's text.
-- Gemma 4 E2B still makes some grammar mistakes, so read the text before inserting it.
+- Gemma 4 E2B still makes some grammar mistakes ("i has went" can become "I have went"), so read the text before inserting it.
 - Some apps with their own text menu do not show the Munshi entries.
 - No feelings, keyboard or sign-in yet.
 

@@ -15,8 +15,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * `libraries` is where the program and everything it loads are. With a thread on every core of a phone
- * the engine stalls whenever Android needs one of them, so by default it uses half.
+ * `libraries` is where the program and everything it loads are. Its threads wait for each other all
+ * the time, so it stalls when Android needs one of their cores or moves them around. That is why each
+ * of them gets its own core from `cores`. Without `cores` it uses half of them, and any.
  *
  * Reading the instructions takes the engine longer than a short text does. So it does that once per
  * mode, and keeps the result in `prepared`. The user's text is never in there.
@@ -25,7 +26,7 @@ class Engine(
     private val program: File,
     private val libraries: File,
     private val prepared: File,
-    private val threads: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2),
+    private val cores: List<Int> = emptyList(),
     /** Gets how long things took, never the text. */
     private val log: (String) -> Unit = {},
 ) {
@@ -82,6 +83,7 @@ class Engine(
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         // Other apps on the phone can reach 127.0.0.1 too, so the engine only answers to this key.
         val key = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val threads = if (cores.isEmpty()) (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2) else cores.size
         val builder = ProcessBuilder(
             program.path, "-m", model.path, "--host", "127.0.0.1", "--port", "$port",
             "--reasoning", "off", "-c", "4096", "-np", "1", "-t", "$threads",
@@ -89,6 +91,10 @@ class Engine(
             "--no-repack",
             "--slot-save-path", prepared.path,
         )
+        if (cores.isNotEmpty()) {
+            val mask = cores.fold(0L) { mask, core -> mask or (1L shl core) }
+            builder.command().addAll(listOf("--cpu-mask", mask.toString(16), "--cpu-strict", "1"))
+        }
         builder.directory(libraries).redirectErrorStream(true)
         builder.environment()["LD_LIBRARY_PATH"] = libraries.path
         builder.environment()["LLAMA_API_KEY"] = key

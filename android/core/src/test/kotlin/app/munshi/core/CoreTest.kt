@@ -169,6 +169,21 @@ class DownloaderTest {
     }
 }
 
+class CoresTest {
+    @Test fun `picks the faster half, and nothing when the speeds are unknown`() {
+        val cpus = Files.createTempDirectory("munshi").toFile()
+        val n = Runtime.getRuntime().availableProcessors()
+        assumeTrue(n >= 4, "too few cores")
+        assertEquals(emptyList(), fastCores(cpus))
+        fun speed(core: Int, value: Int) = File(cpus, "cpu$core/cpufreq/cpuinfo_max_freq").apply { parentFile.mkdirs() }.writeText("$value\n")
+        for (core in 0 until n) speed(core, 100)
+        assertEquals((n - n / 2 until n).toList(), fastCores(cpus))
+        speed(0, 200)
+        assertEquals(listOf(0) + (n - n / 2 + 1 until n), fastCores(cpus))
+        cpus.deleteRecursively()
+    }
+}
+
 /** With the real engine: set MUNSHI_TEST_ENGINE to a llama-server and MUNSHI_TEST_MODEL to a model. */
 class RealEngineTest {
     private val program = System.getenv("MUNSHI_TEST_ENGINE")?.let(::File)
@@ -178,7 +193,7 @@ class RealEngineTest {
 
     private fun withEngine(work: (Engine, File) -> Unit) {
         assumeTrue(program != null && model != null, "no engine given")
-        val engine = Engine(program!!, program.parentFile, prepared)
+        val engine = Engine(program!!, program.parentFile, prepared, cores = listOf(0, 1))
         try { work(engine, model!!) } finally { engine.stop(); prepared.deleteRecursively() }
     }
 
